@@ -18,6 +18,7 @@ from pathlib import Path
 
 GENES = ('A', 'B', 'C', 'DPA1', 'DPB1', 'DQA1', 'DQB1', 'DRB1')
 FLANK = 2000
+MATCH_FLANK = 10000     # context kept for naming the copy against IPD (build-cohort); an allele can reach beyond the gene interval
 COMP = str.maketrans('ACGTacgtNn', 'TGCAtgcaNn')
 
 
@@ -163,9 +164,22 @@ def main():
         if start_in_flanked >= FLANK and start_in_flanked + core_len + FLANK <= len(flanked):
             flanked_exact = flanked[start_in_flanked - FLANK : start_in_flanked + core_len + FLANK]
             core = flanked_exact[FLANK:-FLANK]
+            core_offset = FLANK
         else:
             flanked_exact = flanked
             core = flanked[start_in_flanked : start_in_flanked + core_len]
+            core_offset = start_in_flanked
+
+        # wider context of the same copy, in gene orientation, used only to name the copy against IPD
+        mlo = max(0, s1 - MATCH_FLANK)
+        mhi = min(L, e1 + MATCH_FLANK)
+        if strand == '+':
+            match_context = seq_full[mlo:mhi]
+            match_offset = s1 - mlo
+        else:
+            match_context = seq_full[mlo:mhi].translate(COMP)[::-1]
+            match_offset = mhi - e1
+        assert match_context[match_offset:match_offset + core_len] == core
 
         core_sha = sha(core)
         core_id = f"{g}*PG{core_sha}"
@@ -179,6 +193,9 @@ def main():
             'strand': strand,
             'sequence': flanked_exact,
             'core_sequence': core,
+            'core_offset': core_offset,      # start of the core in `sequence` (2000 unless the contig ends in the flank)
+            'match_context': match_context,  # the core with up to 10,000 bp on each side
+            'match_offset': match_offset,    # start of the core in `match_context`
             'core_sha256': core_sha,
             'core_id': core_id,
             'core_exons': gm['core_exons'],

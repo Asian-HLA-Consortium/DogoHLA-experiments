@@ -20,8 +20,12 @@ mkdir -p $SINGULARITY_TMPDIR $SINGULARITY_CACHEDIR $CWL_SINGULARITY_CACHE
 singularity pull --name $CWL_SINGULARITY_CACHE/ghcr.io_asian-hla-consortium_dogohla-workflow:latest.sif docker://ghcr.io/asian-hla-consortium/dogohla-workflow:latest
 ```
 `cwltool --singularity` finds the image by this file name in `CWL_SINGULARITY_CACHE`. Without it, cwltool
-pulls the image itself (about 10 minutes, no message) with default temporary folders. Use the `APPTAINER_`
-variables if you run Apptainer.
+pulls the image itself (about 10 minutes, no message) with default temporary folders.
+
+At NIG, SingularityCE 4.3.6 could not mount the image (`bad superblock for squashfs`); Apptainer 1.4.5 can.
+Use `apptainer` in place of `singularity` in the commands (and the `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`
+variables). The image has no entrypoint since 30 November 2026, so `apptainer run` and Docker work as well as
+`exec`; pull the image again if yours is older (it fails with `python3: cannot execute binary file`).
 
 ### Option B: Native Environment via Micromamba
 If running uncontainerized (`--no-container`), create the environment using:

@@ -106,4 +106,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # Cleanup apt caches
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-ENTRYPOINT ["/bin/bash"]
+# No ENTRYPOINT: workflow runners (cwltool with Docker, "singularity run", "apptainer run") pass the
+# command of each step to the image; an entrypoint of /bin/bash would try to run that command as a shell script.
+CMD ["/bin/bash"]

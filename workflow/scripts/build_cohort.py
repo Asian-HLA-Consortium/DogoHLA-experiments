@@ -93,14 +93,45 @@ def panel_records(panel_reference, panel_aliases):
     return recs
 
 
+def ipd_names(core, span, start, refs):
+    """IPD names of one truth copy: the matching rule of our truth (match() of
+    dogohla/frozen/confirmatory-test-20261113/truth_extract.py, same logic).
+
+    The gene interval comes from Immuannot, whose reference data is IPD-IMGT/HLA 3.59.0; the names come from
+    the IPD release of genomic.fa (3.65.0). An allele can be longer in the newer release (its UTRs were
+    extended), so that the annotated interval is only a part of it. A copy is therefore named when
+      1. the interval is identical to an IPD sequence, or
+      2. an IPD sequence that is longer than the interval contains it and is itself identical to the assembly
+         at that place (`span` = interval with its surrounding assembly sequence, `start` = start of the
+         interval in `span`).
+    Returns (names, status). No name = the copy is absent from IPD.
+    """
+    if not core or set(core) - set('ACGT'):
+        return [], 'ambiguous_or_empty_assembly_sequence'
+    direct = sorted(n for n, seq in refs if seq == core)
+    if direct:
+        return direct, 'exact_at_annotation_boundaries'
+    names = set()
+    for n, ref in refs:
+        if len(ref) <= len(core) or set(ref) - set('ACGT'):
+            continue
+        offset = ref.find(core)
+        while offset != -1:
+            lo = start - offset
+            hi = lo + len(ref)
+            if lo >= 0 and hi <= len(span) and span[lo:hi] == ref:
+                names.add(n)
+                break
+            offset = ref.find(core, offset + 1)
+    if names:
+        return sorted(names), 'exact_after_contiguous_boundary_extension'
+    return [], 'no_exact_match'
+
+
 def truth_records(files, ipd_by_gene, resource='USER'):
     """Truth records from part 1 (extract-genes JSON), in the layout of the cohort SOURCE_RECORDS."""
-    names_of = {}
-    for g, lst in ipd_by_gene.items():
-        d = {}
-        for x in lst:
-            d.setdefault(x['sequence'].upper(), []).append(x['allele'].removeprefix('HLA-'))   # 'A*24:02:01:01'
-        names_of[g] = d
+    refs_of = {g: [(x['allele'].removeprefix('HLA-'), x['sequence'].upper()) for x in lst]   # 'A*24:02:01:01'
+               for g, lst in ipd_by_gene.items()}
     recs = []
     for fn in files:
         data = json.loads(Path(fn).read_text())
@@ -112,13 +143,22 @@ def truth_records(files, ipd_by_gene, resource='USER'):
             if sha256_str(core) != r['core_sha256']:
                 raise SystemExit(f"core sha256 mismatch in {fn}: {r['donor']} {g}")
             seq = r['sequence'].upper()
+            # the assembly around the core, for the name match: the 10,000 bp context of part 1 when it is
+            # there (an IPD allele can reach more than 2,000 bp beyond the interval), else the flanked sequence
+            if r.get('match_context'):
+                span, start = r['match_context'].upper(), r['match_offset']
+            else:
+                span, start = seq, r.get('core_offset', FLANK)
+            if span[start:start + len(core)] != core:
+                span, start = core, 0
+            labels, match_status = ipd_names(core, span, start, refs_of[g])
             if len(seq) != len(core) + 2 * FLANK or seq[FLANK:-FLANK] != core:
                 seq = 'N' * FLANK + core + 'N' * FLANK       # assembly ended inside the flank
             recs.append(dict(
                 source_id=f"{r['donor']}#{r['haplotype']}#HLA-{g}", donor=r['donor'], haplotype=str(r['haplotype']),
                 gene=g, resource=resource, sequence=seq,
                 exons=[[s + FLANK, e + FLANK] for s, e in r['core_exons']],
-                genomic_labels=names_of[g].get(core, []), core_id=f"{g}*PG{r['core_sha256']}",
+                genomic_labels=labels, ipd_match_status=match_status, core_id=f"{g}*PG{r['core_sha256']}",
                 core_sha256=r['core_sha256'], eligible_reference=True,
                 core_boundary_policy='gene interval plus exactly 2000 bp flanks'))
     return recs

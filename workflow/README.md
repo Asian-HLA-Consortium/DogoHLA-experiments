@@ -55,6 +55,10 @@ singularity pull --name $CWL_SINGULARITY_CACHE/ghcr.io_asian-hla-consortium_dogo
 ```
 Keep `CWL_SINGULARITY_CACHE` set in the shell where you run `cwltool`.
 
+If the image file cannot be mounted (`bad superblock for squashfs`) although the folders above are on an ordinary filesystem, use Apptainer instead of SingularityCE: at NIG the image could not be mounted with SingularityCE 4.3.6 and worked with Apptainer 1.4.5. The commands are the same with `apptainer` in place of `singularity` (and `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`).
+
+The image has no entrypoint, so `cwltool` with Docker (no `--singularity`) and `singularity run` / `apptainer run` work as well as `exec`. Images built before 30 November 2026 (up to `sha-4fc9268`) had `/bin/bash` as entrypoint and fail there with `python3: cannot execute binary file`; pull the image again.
+
 ### Step 1: Fetch Reference Resources
 ```bash
 singularity exec $CWL_SINGULARITY_CACHE/ghcr.io_asian-hla-consortium_dogohla-workflow:latest.sif bash scripts/fetch_resources.sh resources
@@ -281,6 +285,16 @@ cwltool --singularity --outdir out/type type.cwl new_type_inputs.yml
 cwltool --singularity --outdir out/evaluate evaluate.cwl new_evaluate_inputs.yml
 ```
 Typing takes as long as in step 3. Without a panel, leave out the panel entries and `calls_b`, `builder_dir_d`, `panel_reference`.
+
+### IPD releases: which one is used where
+Two IPD-IMGT/HLA releases appear in the workflow, with different jobs:
+- **3.59.0** is only inside the Immuannot reference data. Immuannot uses it to find where each gene starts and ends on your assembly (part 1). It is the release of the published HPRC annotation that our truth was checked against, so we keep it.
+- **3.65.0** (`genomic.fa`) is the release for everything that has a name: the T1K reference, the panel, the builder and the scoring. Whether a true copy is "in IPD" is decided against this release, by sequence, not by the name Immuannot gives.
+
+Some alleles are longer in 3.65.0 than in 3.59.0 (their untranslated ends were extended), so the gene interval that Immuannot marks is only a part of the 3.65.0 sequence. A true copy is therefore counted as present in IPD when its interval is identical to a 3.65.0 sequence, or when a longer 3.65.0 sequence contains the interval and is itself identical to the assembly at that place (up to 10,000 bp on each side of the interval are compared). This is the rule our own truth was made with. Before 30 November 2026 `build-cohort` used only the first half of the rule and labelled such copies "IPD-absent" (for example NA20905 haplotype 1 `B*40:06:01:13` and NA18940 haplotype 2 `C*01:03:01`); rerun step B (part 1 and `build-cohort`) if your cohort folder is older. The column `ipd_match_status` of `SOURCE_RECORDS.json` says which half matched.
+
+### Why a rerun can differ from our published rows
+T1K calls depend on the reads and the reference only, and repeat exactly. The builder also reads the multiple alignment in the cohort folder (`msa/`), and `build-cohort` makes that alignment from the sequences it is given: your panel and your truth samples. Our published rows were made with the alignment of our whole cohort, which includes genomes that are not public. With a different set of sequences MAFFT can place gaps differently in repeats, and the builder can then make a different call for a few copies, mostly in DRB1 and other genes with long repeats. Reruns with the same cohort folder give identical results. So expect a rerun of our public donors to agree on the T1K arms and on most, not all, builder calls.
 
 ### What is scored
 For each of the 8 genes and each haplotype copy of your assemblies, `out/evaluate/score_rows.tsv` has one row per arm (A, B, C4, C4R4n, D4, D4R4n), with the same 28 columns as in our own tests: whether the gene body of an IPD-absent copy was rebuilt exactly, whether the four-field name is right, whether new calls are right or wrong, and the class of the true sequence ("exact", "mosaic", "private") against IPD alone (`class_ipd`) and against IPD plus your panel (`class_full`). The truth is taken from your own assemblies by part 1; no family table is needed (each sample is its own family). Note that `class_full` is relative to the panel you gave, so it is not comparable with the labels of our cohort.
